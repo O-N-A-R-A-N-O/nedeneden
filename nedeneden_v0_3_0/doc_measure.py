@@ -1,10 +1,12 @@
-"""Undated stale metric blocker (`doc_measure`) for NEDENEDEN v0.3.0."""
+"""Undated stale metric blocker (`doc_measure`) for NEDENEDEN v0.3.2."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 from typing import Any
+
+from nedeneden_v0_3_0 import assert_no_floats
 
 HISTORICAL_LINE_RE = re.compile(
     r"(\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|oca|sub|mar|nis|may|haz|tem|agu|eyl|eki|kas|ara)\w*\s+20\d{2}|"
@@ -45,8 +47,8 @@ def scan_text_for_stale_metrics(text: str, *, location_label: str = "<memory>") 
     return violations
 
 
-def audit_documents(paths: list[Path]) -> dict[str, Any]:
-    """Scan a list of documentation files and fail closed on any undated stale metric."""
+def audit_documents(paths: list[Path], *, require_docs: bool = False) -> dict[str, Any]:
+    """Scan documentation files and fail closed on any undated stale metric; never return PASS on 0 docs."""
     scanned: list[str] = []
     all_violations: list[dict[str, Any]] = []
     missing: list[str] = []
@@ -61,17 +63,25 @@ def audit_documents(paths: list[Path]) -> dict[str, Any]:
                 location_label=p.name,
             )
         )
-    ok = not missing and not all_violations
-    return {
-        "schema": "nedeneden.doc_measure.v0_3_0",
+    if missing or all_violations:
+        status = "FAIL"
+    elif len(scanned) == 0:
+        status = "FAIL" if require_docs else "NOT_APPLICABLE"
+    else:
+        status = "PASS"
+
+    result: dict[str, Any] = {
+        "schema": "nedeneden.doc_measure.v0_3_2",
         "canonicalization": "RFC8785-CONSTRAINED-NO-FLOAT",
-        "status": "PASS" if ok else "FAIL",
+        "status": status,
         "documents_scanned_count": len(scanned),
         "documents_scanned": scanned,
         "missing_files": missing,
         "violations_count": len(all_violations),
         "violations": all_violations,
     }
+    assert_no_floats(result)
+    return result
 
 
 def default_kulliyat_external_docs(kulliyat_root: Path) -> list[Path]:
@@ -91,4 +101,6 @@ def default_kulliyat_external_docs(kulliyat_root: Path) -> list[Path]:
     readme = root / "README.md"
     if readme.is_file():
         targets.append(readme)
+    if not targets and root.is_dir():
+        targets.extend(sorted(root.glob("*.md"))[:20])
     return targets

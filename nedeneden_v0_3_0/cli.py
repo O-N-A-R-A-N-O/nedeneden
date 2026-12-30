@@ -1,4 +1,4 @@
-"""NEDENEDEN v0.3.1 unified CLI emitting RFC8785-CONSTRAINED-NO-FLOAT GATE_RECEIPT JSON."""
+"""NEDENEDEN v0.3.2 unified CLI emitting RFC8785-CONSTRAINED-NO-FLOAT GATE_RECEIPT JSON."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from nedeneden_v0_3_0.metrics_lock import verify_metrics_lock
 from nedeneden_v0_3_0.nonvacuity import audit_nonvacuity
 from nedeneden_v0_3_0.sandbox_runner import execute_in_sandbox, sandbox_preflight
 from nedeneden_v0_3_0.semantic_scope import audit_semantic_scope
+from nedeneden_v0_3_0.th_classifier import audit_th_classification
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -27,10 +28,14 @@ DEFAULT_KULLIYAT_ROOT = Path(".")
 
 
 def _compose_gate_status(statuses: list[str]) -> str:
-    """Fail-closed gate-algebra meet operator: FAIL dominates BLOCKED dominates PASS."""
+    """Fail-closed gate-algebra meet operator: FAIL > BLOCKED > PENDING > (all NA -> BLOCKED) > PASS."""
     if any(s == "FAIL" for s in statuses):
         return "FAIL"
     if any(s == "BLOCKED" for s in statuses):
+        return "BLOCKED"
+    if any(s == "PENDING" for s in statuses):
+        return "PENDING"
+    if not statuses or all(s == "NOT_APPLICABLE" for s in statuses):
         return "BLOCKED"
     return "PASS"
 
@@ -47,14 +52,18 @@ def run_audit_all(
     kulliyat_root: Path = DEFAULT_KULLIYAT_ROOT,
     *,
     departures_path: Path | None = None,
+    departures_data: dict[str, Any] | None = None,
     metrics_lock_path: Path | None = None,
     require_metrics_lock: bool = False,
     execute_sandbox_probe: bool = True,
+    strict_witnesses: bool = False,
 ) -> dict[str, Any]:
-    """Run all five NEDENEDEN v0.3.1 read-only gates and emit a fail-closed zero-float GATE_RECEIPT."""
+    """Run all seven NEDENEDEN v0.3.2 read-only gates and emit a fail-closed zero-float GATE_RECEIPT."""
     root = Path(kulliyat_root)
-    nonvac = audit_nonvacuity(root)
-    dep_data = load_departures_file(departures_path) if departures_path is not None else None
+    nonvac = audit_nonvacuity(root, strict_witnesses=strict_witnesses)
+    dep_data = departures_data if departures_data is not None else (
+        load_departures_file(departures_path) if departures_path is not None else None
+    )
     dep = audit_total_function_hazards(root, departures_data=dep_data)
     mlock = verify_metrics_lock(
         root,
@@ -62,22 +71,20 @@ def run_audit_all(
         allow_missing=(not require_metrics_lock and metrics_lock_path is None),
     )
     docs = default_kulliyat_external_docs(root)
-    if docs:
-        docm = audit_documents(docs)
-    else:
-        docm = {
-            "schema": "nedeneden.doc_measure.v0_3_1",
-            "canonicalization": "RFC8785-CONSTRAINED-NO-FLOAT",
-            "status": "NOT_APPLICABLE",
-            "documents_scanned_count": 0,
-            "documents_scanned": [],
-            "missing_files": [],
-            "violations_count": 0,
-            "violations": [],
-        }
+    docm = audit_documents(docs)
+    sem_scope = audit_semantic_scope(root)
+    th_cls = audit_th_classification(root)
     sbx = sandbox_preflight(root, execute_probe=execute_sandbox_probe)
 
-    statuses = [nonvac["status"], dep["status"], mlock["status"], docm["status"], sbx["status"]]
+    statuses = [
+        nonvac["status"],
+        dep["status"],
+        mlock["status"],
+        docm["status"],
+        sem_scope["status"],
+        th_cls["status"],
+        sbx["status"],
+    ]
     overall = _compose_gate_status(statuses)
 
     limitations: list[str] = [
@@ -90,13 +97,13 @@ def run_audit_all(
     ]
 
     receipt: dict[str, Any] = {
-        "schema": "nedeneden.audit_all_receipt.v0_3_1",
+        "schema": "nedeneden.audit_all_receipt.v0_3_2",
         "version": __version__,
-        "gate_id": "NEDENEDEN_V0_3_1_CLEANROOM_AUDIT",
+        "gate_id": "NEDENEDEN_V0_3_2_CLEANROOM_AUDIT",
         "status": overall,
-        "spec_owner": "nedeneden-v0.3.1-spec",
+        "spec_owner": "nedeneden-v0.3.2-spec",
         "proposer": "upstream-lean4-snapshot",
-        "verifier": "nedeneden-v0.3.1-readonly-cli",
+        "verifier": "nedeneden-v0.3.2-readonly-cli",
         "domain": "D1_OMARWA_TEVFIK_III_SCIENCE",
         "serialization_profile": "RFC8785-CONSTRAINED-NO-FLOAT",
         "floats_detected": 0,
@@ -109,6 +116,8 @@ def run_audit_all(
             "departures": dep,
             "metrics_lock": mlock,
             "doc_measure": docm,
+            "semantic_scope": sem_scope,
+            "th_classification": th_cls,
             "sandbox_preflight": sbx,
         },
         "limitations": limitations,
@@ -118,7 +127,7 @@ def run_audit_all(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="NEDENEDEN v0.3.1 fail-closed Lean 4 assurance CLI.")
+    ap = argparse.ArgumentParser(description="NEDENEDEN v0.3.2 fail-closed Lean 4 assurance CLI.")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     for name in (
@@ -128,6 +137,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "doc-measure",
         "sandbox-preflight",
         "semantic-scope",
+        "th-classify",
         "audit-all",
     ):
         sp = sub.add_parser(name)
@@ -143,6 +153,8 @@ def _build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--departures", type=Path, default=None)
         if name in ("check-metrics-lock", "audit-all"):
             sp.add_argument("--metrics-lock", type=Path, default=None)
+        if name in ("check-nonvacuity", "audit-all"):
+            sp.add_argument("--strict-witnesses", action="store_true")
         if name == "audit-all":
             sp.add_argument("--require-metrics-lock", action="store_true")
 
@@ -163,7 +175,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.cmd == "check-nonvacuity":
-        res = audit_nonvacuity(args.project_root)
+        res = audit_nonvacuity(args.project_root, strict_witnesses=bool(args.strict_witnesses))
     elif args.cmd == "check-departures":
         dep_data = load_departures_file(args.departures) if args.departures else None
         res = audit_total_function_hazards(args.project_root, departures_data=dep_data)
@@ -175,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
         res = sandbox_preflight(args.project_root)
     elif args.cmd == "semantic-scope":
         res = audit_semantic_scope(args.project_root)
+    elif args.cmd == "th-classify":
+        res = audit_th_classification(args.project_root)
     elif args.cmd == "sandbox-exec":
         cmd = list(args.inner_cmd or [])
         if cmd and cmd[0] == "--":
@@ -186,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             departures_path=args.departures,
             metrics_lock_path=args.metrics_lock,
             require_metrics_lock=bool(args.require_metrics_lock),
+            strict_witnesses=bool(args.strict_witnesses),
         )
 
     assert_no_floats(res)

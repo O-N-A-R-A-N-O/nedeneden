@@ -1,15 +1,22 @@
-"""Natural-language vs. formal Lean object semantic-scope auditor (NEDENEDEN v0.3.1).
+"""Natural-language vs. formal Lean object semantic-scope auditor (NEDENEDEN v0.3.2).
 
 Detects claims whose natural-language prose asserts graph/spectral structure
 (`graf`, `cayley`, `ramanujan`, `eigenvalue`, etc.) while the referenced Lean 4
-module defines no corresponding formal graph/matrix/spectral objects and the
-claim statement omits an explicit scope boundary (`graf yorumu`, `aritmetik eşitsizliği`, etc.).
+module defines no corresponding formal graph/matrix/spectral objects.
 
+Free-text prose disclaimers (such as "(graph interpretation)" or "graf yorumu")
+are NEVER sufficient to silence this gate. Clearing a reduced-arithmetic claim
+requires an explicit machine-checked YAML scope field (`kapsam_siniri` or
+`formal_scope` in `{"indirgenmis_aritmetik_esitsizlik", "reduced_arithmetic_inequality"}`)
+paired with an existing `theorem`/`lemma` declaration in the referenced Lean file.
+
+Zero scanned claims returns `NOT_APPLICABLE` (or `FAIL` when `strict=True`), never `PASS`.
 Strictly stdlib-only and RFC8785-CONSTRAINED-NO-FLOAT.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -41,13 +48,11 @@ FORMAL_TOKENS_CASE_INSENSITIVE: tuple[str, ...] = (
     "adjacency",
 )
 
-SCOPE_MARKERS: tuple[str, ...] = (
-    "graf yorumu",
-    "graph interpretation",
-    "aritmetik eşitsizli",
-    "arithmetic inequalit",
-    "aritmetik biçim",
-    "arithmetic form",
+STRUCTURED_REDUCED_SCOPES: frozenset[str] = frozenset(
+    {
+        "indirgenmis_aritmetik_esitsizlik",
+        "reduced_arithmetic_inequality",
+    }
 )
 
 
@@ -72,7 +77,7 @@ def _unquote_yaml_scalar(value: str) -> str:
 
 
 def parse_claim_yaml(raw: str) -> dict[str, Any]:
-    """Minimal stdlib YAML parser for claim records (`kimlik`, `sinif`, `ifade`, `kanit`)."""
+    """Minimal stdlib YAML parser for claim records (`kimlik`, `sinif`, `ifade`, `kanit`, `kapsam_siniri`)."""
     data: dict[str, Any] = {}
     section: str | None = None
     lines = raw.splitlines()
@@ -103,7 +108,6 @@ def parse_claim_yaml(raw: str) -> dict[str, Any]:
                 data[k] = joiner.join(bl for bl in block_lines if bl).strip()
                 section = None
             else:
-                # Handle multi-line single-quoted or double-quoted scalar continuations
                 if v_str.startswith("'") and not (len(v_str) >= 2 and v_str.endswith("'") and not v_str.endswith("''")):
                     parts = [v_str]
                     while idx < len(lines):
@@ -113,6 +117,17 @@ def parse_claim_yaml(raw: str) -> dict[str, Any]:
                         parts.append(nxt.strip())
                         idx += 1
                         if nxt.strip().endswith("'"):
+                            break
+                    v_str = " ".join(parts)
+                elif v_str.startswith('"') and not (len(v_str) >= 2 and v_str.endswith('"') and not v_str.endswith('\\"')):
+                    parts = [v_str]
+                    while idx < len(lines):
+                        nxt = lines[idx]
+                        if nxt.strip() and (len(nxt) - len(nxt.lstrip(" "))) == 0:
+                            break
+                        parts.append(nxt.strip())
+                        idx += 1
+                        if nxt.strip().endswith('"'):
                             break
                     v_str = " ".join(parts)
                 data[k] = _unquote_yaml_scalar(v_str)
@@ -175,16 +190,22 @@ def _strip_lean_comments(src: str) -> str:
     return "".join(out)
 
 
-def _lean_has_formal_object(lean_text: str) -> bool:
-    code = _strip_lean_comments(lean_text)
-    if any(tok in code for tok in FORMAL_TOKENS_CASE_SENSITIVE):
+def _lean_has_formal_object(lean_code: str) -> bool:
+    if any(tok in lean_code for tok in FORMAL_TOKENS_CASE_SENSITIVE):
         return True
-    code_low = code.lower()
+    code_low = lean_code.lower()
     return any(tok in code_low for tok in FORMAL_TOKENS_CASE_INSENSITIVE)
 
 
-def audit_semantic_scope(project_root: Path) -> dict[str, Any]:
-    """Audit Lean-backed claims for structural NL prose without formal Lean objects or scope markers."""
+def _lean_defines_theorem(lean_code: str, theorem_name: str) -> bool:
+    short = theorem_name.split(".")[-1].strip()
+    if not short:
+        return False
+    return bool(re.search(rf"\b(?:theorem|lemma)\s+{re.escape(short)}\b", lean_code))
+
+
+def audit_semantic_scope(project_root: Path, *, strict: bool = False) -> dict[str, Any]:
+    """Audit Lean-backed claims for structural NL prose without formal Lean objects or structured scope fields."""
     root = Path(project_root)
     claims_dir = root / "kayit" / "iddialar"
     if not claims_dir.is_dir():
@@ -192,7 +213,7 @@ def audit_semantic_scope(project_root: Path) -> dict[str, Any]:
 
     claims_scanned = 0
     findings: list[dict[str, Any]] = []
-    lean_cache: dict[Path, bool] = {}
+    lean_code_cache: dict[Path, str] = {}
 
     if claims_dir.is_dir():
         for fp in sorted(claims_dir.glob("K-*.yaml")):
@@ -203,6 +224,7 @@ def audit_semantic_scope(project_root: Path) -> dict[str, Any]:
                 continue
             tur = str(kanit.get("tur") or kanit.get("type") or "").strip().lower()
             dosya = str(kanit.get("dosya") or kanit.get("file") or "").strip()
+            teorem = str(kanit.get("teorem") or kanit.get("theorem") or "").strip()
             sinif = str(rec.get("sinif") or rec.get("class") or "").strip()
             is_lean_claim = tur == "lean" or (sinif == "A" and dosya.endswith(".lean"))
             if not is_lean_claim:
@@ -216,32 +238,44 @@ def audit_semantic_scope(project_root: Path) -> dict[str, Any]:
             matched_terms = [t for t in STRUCTURE_TERMS if t in ifade_low]
             if not matched_terms:
                 continue
-            if any(marker in ifade_low for marker in SCOPE_MARKERS):
-                continue
 
             lean_path = (root / dosya).resolve() if dosya else None
-            has_formal = False
+            lean_code = ""
             if lean_path is not None and lean_path.is_file():
-                if lean_path not in lean_cache:
-                    lean_cache[lean_path] = _lean_has_formal_object(
+                if lean_path not in lean_code_cache:
+                    lean_code_cache[lean_path] = _strip_lean_comments(
                         lean_path.read_text(encoding="utf-8", errors="replace")
                     )
-                has_formal = lean_cache[lean_path]
+                lean_code = lean_code_cache[lean_path]
 
-            if not has_formal:
-                findings.append(
-                    {
-                        "code": "NL_STRUCTURE_WITHOUT_FORMAL_OBJECT",
-                        "kimlik": kimlik,
-                        "dosya": dosya,
-                        "matched_terms": matched_terms,
-                    }
-                )
+            if lean_code and _lean_has_formal_object(lean_code):
+                continue
+
+            # Structured machine-checked YAML scope boundary paired with an existing Lean declaration
+            raw_scope = str(rec.get("kapsam_siniri") or rec.get("formal_scope") or "").strip().lower()
+            if raw_scope in STRUCTURED_REDUCED_SCOPES and lean_code and _lean_defines_theorem(lean_code, teorem):
+                continue
+
+            findings.append(
+                {
+                    "code": "NL_STRUCTURE_WITHOUT_FORMAL_OBJECT",
+                    "kimlik": kimlik,
+                    "dosya": dosya,
+                    "matched_terms": matched_terms,
+                }
+            )
+
+    if claims_scanned == 0:
+        status = "FAIL" if strict else "NOT_APPLICABLE"
+    elif findings:
+        status = "PENDING"
+    else:
+        status = "PASS"
 
     result: dict[str, Any] = {
-        "schema": "nedeneden.semantic_scope.v0_3_1",
+        "schema": "nedeneden.semantic_scope.v0_3_2",
         "canonicalization": "RFC8785-CONSTRAINED-NO-FLOAT",
-        "status": "PENDING" if findings else "PASS",
+        "status": status,
         "claims_scanned": claims_scanned,
         "findings_count": len(findings),
         "findings": findings,

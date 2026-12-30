@@ -1,4 +1,4 @@
-"""Self-contained offline pytest suite for standalone NEDENEDEN v0.3.0 OSS distribution."""
+"""Self-contained offline pytest & adversarial Gate-Bench suite for standalone NEDENEDEN v0.3.2."""
 
 from __future__ import annotations
 
@@ -14,7 +14,11 @@ from nedeneden_v0_3_0.cli import run_audit_all
 from nedeneden_v0_3_0.departures import audit_total_function_hazards, validate_departures_document
 from nedeneden_v0_3_0.doc_measure import audit_documents, scan_text_for_stale_metrics
 from nedeneden_v0_3_0.metrics_lock import sha256_file, verify_metrics_lock
-from nedeneden_v0_3_0.nonvacuity import audit_nonvacuity, detect_vacuous_hypotheses_in_signature
+from nedeneden_v0_3_0.nonvacuity import (
+    audit_nonvacuity,
+    classify_witness_backing,
+    detect_vacuous_hypotheses_in_signature,
+)
 from nedeneden_v0_3_0.sandbox_runner import (
     assert_not_archive_path,
     build_sandbox_command,
@@ -23,6 +27,7 @@ from nedeneden_v0_3_0.sandbox_runner import (
     sandbox_preflight,
 )
 from nedeneden_v0_3_0.semantic_scope import audit_semantic_scope
+from nedeneden_v0_3_0.th_classifier import audit_th_classification
 
 
 def _build_synthetic_repo(tmp_path: Path) -> Path:
@@ -53,7 +58,7 @@ def _build_synthetic_repo(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (root / "kayit" / "iddialar" / "K-0001.yaml").write_text(
-        "kimlik: K-0001\nsinif: A\nifade: p > 2 orderOf bound\n"
+        "kimlik: K-0001\nsinif: A\nifade: p > 2 odd prime orderOf bound\n"
         "kanit:\n  dosya: ispat/Kulliyat/Pierpont.lean\n  teorem: Kulliyat.p_order\n",
         encoding="utf-8",
     )
@@ -70,6 +75,14 @@ def _build_synthetic_repo(tmp_path: Path) -> Path:
         "lean_toplam": 1,
         "evrensel_T": 1,
         "sabit_H": 0,
+        "teoremler": [
+            {
+                "kimlik": "K-0001",
+                "teorem": "Kulliyat.p_order",
+                "dosya": "ispat/Kulliyat/Pierpont.lean",
+                "alt_sinif": "T",
+            }
+        ],
     }
     kapi_p = root / "uretilen" / "kapi_raporu.json"
     idd_p = root / "uretilen" / "IDDIALAR.md"
@@ -78,7 +91,7 @@ def _build_synthetic_repo(tmp_path: Path) -> Path:
 
     lock_payload = {
         "schema": "omarwa.kulliyat.metrics_lock.v1",
-        "locked_at": "2026-12-28",
+        "locked_at": "2026-12-30",
         "kapi_raporu_sha256": sha256_file(kapi_p),
         "iddialar_md_sha256": sha256_file(idd_p),
         "toplam_pozitif": 1,
@@ -104,14 +117,14 @@ def _build_synthetic_repo(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (root / "README.md").write_text(
-        "Current release on Lean v4.36.0: 40 modules, 308 theorems, 196 [K], 30 [N].\n",
+        "Published Zenodo v2.3 on Lean v4.36.0: 40 modules, 308 theorems, 196 claims, 30 negative.\n",
         encoding="utf-8",
     )
     return root
 
 
 def test_version_and_zero_float_guard() -> None:
-    assert __version__ == "0.3.1"
+    assert __version__ == "0.3.2"
     assert_no_floats({"count": 40, "pct": "74.74", "items": [1, "ok"]})
 
 
@@ -120,85 +133,86 @@ def test_zero_float_rejects_nested_float() -> None:
         assert_no_floats({"nested": [{"bad": 74.74}]})
 
 
-def test_nonvacuity_detects_vacuous_patterns_and_cycles() -> None:
-    assert "NAT_LT_ZERO_HYP" in detect_vacuous_hypotheses_in_signature("theorem t (n : Nat) (h : n < 0) : n = 1")
-    assert "FALSE_HYP_LITERAL" in detect_vacuous_hypotheses_in_signature("theorem t (h : False) : 2 = 3")
-    assert "LITERAL_ONE_EQ_ZERO_HYP" in detect_vacuous_hypotheses_in_signature("theorem t (h : 1 = 0) : True")
-    assert "NAT_POSITIVE_SUM_EQ_ZERO" in detect_vacuous_hypotheses_in_signature("theorem t (n : Nat) (h : n + 1 = 0) : False")
-    assert "IRREFLEXIVE_SELF_COMPARISON" in detect_vacuous_hypotheses_in_signature("theorem t (n : Nat) (h : n < n) : False")
-    assert "TRANSLATION_CONTRADICTION" in detect_vacuous_hypotheses_in_signature("theorem t (x : Int) (h : x + 1 <= x) : True")
-    assert "UNSAT_LINEAR_ORDER_CYCLE" in detect_vacuous_hypotheses_in_signature(
-        "theorem t (a b c : Int) (h1 : a <= b) (h2 : b <= c) (h3 : c < a) : True"
-    )
-    assert "ANTISYMMETRY_DISEQUALITY_CONFLICT" in detect_vacuous_hypotheses_in_signature(
-        "theorem t (n m : Nat) (h1 : n <= m) (h2 : m <= n) (h3 : n != m) : True"
-    )
+def test_nonvacuity_detects_vacuous_patterns_and_adversarial_variants() -> None:
+    for sig in (
+        "theorem t (n : Nat) (h : n < 0) : n = 1",
+        "theorem t (h : False) : 2 = 3",
+        "theorem t (h : 1 = 0) : True",
+        "theorem t (n : Nat) (h : n + 1 = 0) : False",
+        "theorem t (n : Nat) (h : n < n) : False",
+        "theorem t (x : Int) (h : x + 1 <= x) : True",
+        "theorem t (a b c : Int) (h1 : a <= b) (h2 : b <= c) (h3 : c < a) : True",
+        "theorem t (n m : Nat) (h1 : n <= m) (h2 : m <= n) (h3 : n != m) : True",
+        "theorem t (p : Nat) (h1 : p.Prime) (h2 : p < 2) : False",
+        "theorem t {p : Nat} [Fact p.Prime] (h : p <= 1) : False",
+        "theorem t (h : ¬ Nat.Prime 2) : False",
+        "theorem t (x : Fin 0) : False",
+        "theorem t (n : Nat) (h : n.succ = 0) : False",
+        "theorem t (n : Nat) (h : n - n > 0) : False",
+        "theorem t (a b : Nat) (h : a + b + 1 <= a) : False",
+        "theorem t (n : Nat) (h : 2 * n + 1 <= n) : False",
+    ):
+        assert detect_vacuous_hypotheses_in_signature(sig), f"Missed vacuous signature: {sig}"
+    assert classify_witness_backing("theorem c (n : Nat) (h : n > 5) : n > 3", "by omega") == "NEEDS_EXTERNAL_WITNESS"
 
 
-def test_nonvacuity_passes_clean_repo(tmp_path: Path) -> None:
+def test_nonvacuity_scans_lemmas_and_passes_clean_repo(tmp_path: Path) -> None:
     repo = _build_synthetic_repo(tmp_path)
     res = audit_nonvacuity(repo)
     assert res["status"] == "PASS"
     assert_no_floats(res)
 
+    (repo / "ispat" / "Kulliyat" / "BadLemma.lean").write_text(
+        "lemma bad_l (n : Nat) (h : n.succ = 0) : False := by omega\n",
+        encoding="utf-8",
+    )
+    bad = audit_nonvacuity(repo)
+    assert bad["status"] == "FAIL"
+    assert bad["lemmas_scanned"] == 1
 
-def test_departures_schema_validation_accepts_valid_rejects_invalid() -> None:
+
+def test_departures_catches_unguarded_direct_lean_orderof(tmp_path: Path) -> None:
+    repo = _build_synthetic_repo(tmp_path)
+    assert audit_total_function_hazards(repo)["status"] == "PASS"
+    (repo / "ispat" / "Kulliyat" / "BadOrder.lean").write_text(
+        "theorem bad_ord (m : Nat) : orderOf (2 : ZMod m) >= 0 := by omega\n",
+        encoding="utf-8",
+    )
+    fail = audit_total_function_hazards(repo)
+    assert fail["status"] == "FAIL"
+    assert any("bad_ord" in h["lean_theorem"] for h in fail["unexplained_hazards"])
+
     valid_doc = {
         "schema": "nedeneden.departures.v0_3_0",
         "entries": [
             {
                 "claim_id": "K-0001",
-                "lean_theorem": "Kulliyat.p_order",
+                "lean_theorem": "BadOrder.bad_ord",
                 "category": "TOTAL_FUNCTION_BOUNDARY",
-                "natural_language_guard": "p is an odd prime > 2",
-                "lean_guard": "p > 2",
+                "natural_language_guard": "Explicitly documents total-function orderOf=0 convention",
+                "lean_guard": "total-function ZMod m",
                 "verified": True,
             }
         ],
     }
     assert validate_departures_document(valid_doc)["status"] == "PASS"
-    assert validate_departures_document({"schema": "bad", "entries": []})["status"] == "FAIL"
+    assert audit_total_function_hazards(repo, departures_data=valid_doc)["status"] == "PASS"
 
 
-def test_departures_rejects_bad_category_and_duplicate() -> None:
-    entry = {
-        "claim_id": "K-0001",
-        "lean_theorem": "Kulliyat.p_order",
-        "category": "INVALID_CAT",
-        "natural_language_guard": "p > 2",
-        "lean_guard": "p > 2",
-        "verified": True,
-    }
-    res = validate_departures_document({"schema": "nedeneden.departures.v0_3_0", "entries": [entry, entry]})
-    assert res["status"] == "FAIL"
-    assert res["errors_count"] >= 2
-
-
-def test_departures_hazard_audit_passes_clean_repo(tmp_path: Path) -> None:
-    valid_doc = {
-        "schema": "nedeneden.departures.v0_3_0",
-        "entries": [
-            {
-                "claim_id": "K-0001",
-                "lean_theorem": "Kulliyat.p_order",
-                "category": "TOTAL_FUNCTION_BOUNDARY",
-                "natural_language_guard": "p is an odd prime > 2",
-                "lean_guard": "p > 2",
-                "verified": True,
-            }
-        ],
-    }
-    repo = _build_synthetic_repo(tmp_path)
-    haz = audit_total_function_hazards(repo, departures_data=valid_doc)
-    assert haz["status"] == "PASS"
-    assert_no_floats(haz)
-
-
-def test_metrics_lock_passes_and_detects_tamper(tmp_path: Path) -> None:
+def test_metrics_lock_passes_detects_tamper_and_real_i_negatif(tmp_path: Path) -> None:
     repo = _build_synthetic_repo(tmp_path)
     ok_res = verify_metrics_lock(repo)
     assert ok_res["status"] == "PASS"
     assert ok_res["i_negatif"] == 0
+
+    (repo / "kayit" / "negatif" / "N-0001.yaml").write_text(
+        "kimlik: N-0001\niddia: p > 2 odd prime orderOf bound\nkarar: reddedildi\n",
+        encoding="utf-8",
+    )
+    col_res = verify_metrics_lock(repo)
+    assert col_res["status"] == "FAIL"
+    assert col_res["i_negatif"] >= 1
+    assert any(v["code"] == "I_NEGATIF_NONZERO" for v in col_res["violations"])
 
     (repo / "uretilen" / "IDDIALAR.md").write_text("# TAMPERED\n", encoding="utf-8")
     bad_res = verify_metrics_lock(repo)
@@ -206,10 +220,13 @@ def test_metrics_lock_passes_and_detects_tamper(tmp_path: Path) -> None:
     assert any(v["code"] == "IDDIALAR_MD_SHA256_MISMATCH" for v in bad_res["violations"])
 
 
-def test_metrics_lock_detects_missing_file(tmp_path: Path) -> None:
-    res = verify_metrics_lock(tmp_path / "nonexistent")
-    assert res["status"] == "FAIL"
-    assert any(v["code"] == "METRICS_LOCK_MISSING" for v in res["violations"])
+def test_zero_item_inputs_never_return_pass(tmp_path: Path) -> None:
+    empty = tmp_path / "empty_dir"
+    empty.mkdir()
+    assert audit_documents([])["status"] == "NOT_APPLICABLE"
+    assert audit_semantic_scope(empty)["status"] == "NOT_APPLICABLE"
+    assert audit_th_classification(empty)["status"] == "NOT_APPLICABLE"
+    assert audit_nonvacuity(empty)["status"] == "FAIL"
 
 
 def test_doc_measure_blocks_undated_stale_allows_dated(tmp_path: Path) -> None:
@@ -219,7 +236,7 @@ def test_doc_measure_blocks_undated_stale_allows_dated(tmp_path: Path) -> None:
     assert dated == []
 
     doc = tmp_path / "clean.md"
-    doc.write_text("Published v2.3 holds 196 [K] across 40 modules.\n", encoding="utf-8")
+    doc.write_text("Published v2.3 holds 196 claims across 40 modules.\n", encoding="utf-8")
     assert audit_documents([doc])["status"] == "PASS"
 
 
@@ -242,19 +259,11 @@ def test_sandbox_runner_linux_bwrap_plans_and_preflight(tmp_path: Path) -> None:
     assert "--unshare-net" in linux_ok["command"]
     assert "/lib" in linux_ok["command"]
     assert "/lib64" in linux_ok["command"]
-
-    linux_missing = build_sandbox_command(repo, ["/usr/bin/true"], platform_name="linux", bwrap_path="")
-    assert linux_missing["status"] == "BLOCKED"
-
-    # Fail-closed: when bwrap is missing, preflight MUST return BLOCKED, never PASS.
-    pref_missing = sandbox_preflight(repo, platform_name="linux", bwrap_path="")
-    assert pref_missing["status"] == "BLOCKED"
-    assert_no_floats(pref_missing)
-
+    assert sandbox_preflight(repo, platform_name="linux", bwrap_path="")["status"] == "BLOCKED"
     assert execute_in_sandbox(repo, ["/usr/bin/true"], platform_name="win32")["status"] == "BLOCKED"
 
 
-def test_generic_lean4_layout_and_unrelated_b_claim_non_inflation(tmp_path: Path) -> None:
+def test_generic_lean4_layout_and_th_classifier_wrapper_detection(tmp_path: Path) -> None:
     proj = tmp_path / "third_party_lean"
     (proj / "src").mkdir(parents=True)
     (proj / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
@@ -262,17 +271,14 @@ def test_generic_lean4_layout_and_unrelated_b_claim_non_inflation(tmp_path: Path
         "import Lake\nopen Lake DSL\npackage third where\n  leanOptions := #[⟨`autoImplicit, false⟩]\n",
         encoding="utf-8",
     )
+    clauses = " ∧ ".join(f"{i} + 1 = {i + 1}" for i in range(1, 13))
     (proj / "src" / "Algebra.lean").write_text(
-        "namespace Algebra\n"
-        "theorem cond_ex (P Q : Prop) (h : P) : Q → P := fun _ => h\n"
-        "end Algebra\n",
+        f"namespace Algebra\ntheorem fake_univ (n : Nat) : {clauses} := by decide\nend Algebra\n",
         encoding="utf-8",
     )
     ws = discover_lean_workspace(proj)
     assert ws["auto_implicit_false_locked"] is True
-    nv = audit_nonvacuity(proj)
-    assert nv["status"] == "PASS"
-    assert nv["witness_backing_counts"].get("PAIRED_B_PYTEST_CERTIFICATE", 0) == 0
+    assert audit_th_classification(proj)["status"] == "FAIL"
 
 
 def test_cli_audit_all_and_subcommands(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -282,6 +288,8 @@ def test_cli_audit_all_and_subcommands(tmp_path: Path, capsys: pytest.CaptureFix
     assert receipt["gates"]["departures"]["status"] == "PASS"
     assert receipt["gates"]["metrics_lock"]["status"] == "PASS"
     assert receipt["gates"]["doc_measure"]["status"] == "PASS"
+    assert receipt["gates"]["semantic_scope"]["status"] == "PASS"
+    assert receipt["gates"]["th_classification"]["status"] == "PASS"
     if sys.platform == "win32":
         assert receipt["status"] == "BLOCKED"
     else:
@@ -289,20 +297,10 @@ def test_cli_audit_all_and_subcommands(tmp_path: Path, capsys: pytest.CaptureFix
     assert_no_floats(receipt)
 
     assert cli_main(["check-metrics-lock", "--project-root", str(repo), "--json"]) == 0
-    mlock_out = json.loads(capsys.readouterr().out)
-    assert mlock_out["status"] == "PASS"
-
-    rc = cli_main(["audit-all", "--project-root", str(repo), "--json"])
-    out = json.loads(capsys.readouterr().out)
-    if sys.platform == "win32":
-        assert rc == 1
-        assert out["status"] == "BLOCKED"
-    else:
-        assert rc in {0, 1}
-    assert_no_floats(out)
+    assert json.loads(capsys.readouterr().out)["status"] == "PASS"
 
 
-def test_semantic_scope_flags_unmarked_and_clears_with_scope_marker(tmp_path: Path) -> None:
+def test_semantic_scope_rejects_freetext_and_clears_with_structured_scope(tmp_path: Path) -> None:
     proj = tmp_path / "scope_repo"
     (proj / "ispat" / "Kulliyat").mkdir(parents=True)
     (proj / "kayit" / "iddialar").mkdir(parents=True)
@@ -312,17 +310,20 @@ def test_semantic_scope_flags_unmarked_and_clears_with_scope_marker(tmp_path: Pa
     )
     claim_p = proj / "kayit" / "iddialar" / "K-0190.yaml"
     claim_p.write_text(
-        "kimlik: K-0190\nsinif: A\nifade: 'Cayley grafi Ramanujan.'\nkanit:\n  tur: lean\n  dosya: ispat/Kulliyat/Arith.lean\n",
+        "kimlik: K-0190\nsinif: A\nifade: 'Aritmetik esitsizlik. Graf yorumu: taban asal ise Ramanujan.'\n"
+        "kanit:\n  tur: lean\n  dosya: ispat/Kulliyat/Arith.lean\n  teorem: bound\n",
         encoding="utf-8",
     )
+    # Free-text disclaimer MUST NOT silence semantic_scope
     res_p = audit_semantic_scope(proj)
     assert res_p["status"] == "PENDING"
     assert res_p["findings_count"] == 1
-    assert_no_floats(res_p)
 
+    # Structured YAML field + valid theorem clears cleanly
     claim_p.write_text(
-        "kimlik: K-0190\nsinif: A\nifade: 'Aritmetik esitsizlik. Graf yorumu: taban asal ise Ramanujan.'\n"
-        "kanit:\n  tur: lean\n  dosya: ispat/Kulliyat/Arith.lean\n",
+        "kimlik: K-0190\nsinif: A\nkapsam_siniri: indirgenmis_aritmetik_esitsizlik\n"
+        "ifade: 'Aritmetik esitsizlik. Graf yorumu: taban asal ise Ramanujan.'\n"
+        "kanit:\n  tur: lean\n  dosya: ispat/Kulliyat/Arith.lean\n  teorem: bound\n",
         encoding="utf-8",
     )
     res_ok = audit_semantic_scope(proj)

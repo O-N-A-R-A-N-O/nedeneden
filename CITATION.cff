@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use NEDENEDEN in academic or formal verification work, please cite the software and Zenodo archive."
 title: "NEDENEDEN: Fail-Closed Formal Verification Assurance Toolkit for Lean 4"
 type: software
-version: "0.3.1"
-date-released: "2026-12-28"
+version: "0.3.2"
+date-released: "2026-12-30"
 license: "Apache-2.0"
 doi: "10.5281/zenodo.25714964"
 url: "https://tevfik.org.tr"

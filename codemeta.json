@@ -2,13 +2,13 @@
   "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
   "@type": "SoftwareSourceCode",
   "name": "NEDENEDEN",
-  "version": "0.3.1",
-  "description": "Fail-closed formal verification assurance toolkit for Lean 4: hypothesis non-vacuity, semantic departure registries, METRICS_LOCK SHA-256 enforcement, stale-metric doc blocking, and offline bubblewrap sandbox preflight.",
+  "version": "0.3.2",
+  "description": "Fail-closed formal verification assurance toolkit for Lean 4: lemma+theorem hypothesis non-vacuity, non-tautological departure registries, semantic negative-ledger lock, structured semantic-scope checks, portable universal-vs-finite theorem classification, stale-metric doc blocking, and offline bubblewrap sandbox.",
   "license": "https://spdx.org/licenses/Apache-2.0.html",
   "identifier": "https://doi.org/10.5281/zenodo.25714964",
   "url": "https://tevfik.org.tr",
   "codeRepository": "https://github.com/O-N-A-R-A-N-O/nedeneden",
-  "datePublished": "2026-12-28",
+  "datePublished": "2026-12-30",
   "programmingLanguage": "Python 3.11+",
   "author": [
     {

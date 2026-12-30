@@ -39,4 +39,5 @@ jobs:
           python -m nedeneden_v0_3_0.cli sandbox-preflight --project-root /tmp/nedeneden_ci_fixture --json
           python -m nedeneden_v0_3_0.cli sandbox-exec --project-root /tmp/nedeneden_ci_fixture --json -- /usr/bin/true
           python -m nedeneden_v0_3_0.cli sandbox-exec --project-root /tmp/nedeneden_ci_fixture --json -- python3 -c "import sys; print('BWRAP_PYTHON_OK', sys.version_info[:2])"
+          python -m nedeneden_v0_3_0.cli th-classify --project-root /tmp/nedeneden_ci_fixture --json
           python -m nedeneden_v0_3_0.cli audit-all --project-root /tmp/nedeneden_ci_fixture --json

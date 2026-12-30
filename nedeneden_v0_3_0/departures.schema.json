@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tevfik.org.tr/schemas/nedeneden/departures.v0.3.0.json",
-  "title": "NEDENEDEN v0.3.0 Semantic Fidelity Departure Registry (arXiv:2610.08144)",
+  "title": "NEDENEDEN v0.3.2 Semantic Fidelity Departure Registry",
   "type": "object",
   "required": ["schema", "entries"],
   "additionalProperties": false,
