@@ -28,10 +28,8 @@ jobs:
         run: |
           bwrap --version
           mkdir -p /tmp/nedeneden_ci_fixture/ispat
-          printf 'leanprover/lean4:v4.36.0
-' > /tmp/nedeneden_ci_fixture/ispat/lean-toolchain
-          printf 'name = "ci"
-[leanOptions]
-autoImplicit = false
-' > /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
+          echo 'leanprover/lean4:v4.36.0' > /tmp/nedeneden_ci_fixture/ispat/lean-toolchain
+          echo 'name = "ci"' > /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
+          echo '[leanOptions]' >> /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
+          echo 'autoImplicit = false' >> /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
           python -m nedeneden_v0_3_0.cli sandbox-preflight --kulliyat-root /tmp/nedeneden_ci_fixture --json
