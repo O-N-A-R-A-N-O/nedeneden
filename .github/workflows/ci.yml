@@ -1,0 +1,37 @@
+name: NEDENEDEN Assurance CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install bubblewrap and dev tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Ruff lint
+        run: ruff check .
+      - name: Standalone pytest suite
+        run: pytest -q
+      - name: Verify real Linux bubblewrap sandbox preflight
+        run: |
+          bwrap --version
+          mkdir -p /tmp/nedeneden_ci_fixture/ispat
+          printf 'leanprover/lean4:v4.36.0
+' > /tmp/nedeneden_ci_fixture/ispat/lean-toolchain
+          printf 'name = "ci"
+[leanOptions]
+autoImplicit = false
+' > /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
+          python -m nedeneden_v0_3_0.cli sandbox-preflight --kulliyat-root /tmp/nedeneden_ci_fixture --json
