@@ -75,7 +75,7 @@ def audit_documents(paths: list[Path]) -> dict[str, Any]:
 
 
 def default_kulliyat_external_docs(kulliyat_root: Path) -> list[Path]:
-    """Return canonical external markdown & manuscript files under a `kulliyat` checkout."""
+    """Return canonical external markdown & manuscript files under any Lean 4 project checkout."""
     root = Path(kulliyat_root)
     targets: list[Path] = []
     bundle_dir = root / "makale" / "anthropic_v1_3_bundle"
@@ -85,6 +85,9 @@ def default_kulliyat_external_docs(kulliyat_root: Path) -> list[Path]:
         p = root / "makale" / fname
         if p.is_file():
             targets.append(p)
+    docs_dir = root / "docs"
+    if docs_dir.is_dir():
+        targets.extend(sorted(docs_dir.glob("*.md")))
     readme = root / "README.md"
     if readme.is_file():
         targets.append(readme)

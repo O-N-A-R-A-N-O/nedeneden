@@ -24,12 +24,19 @@ jobs:
         run: ruff check .
       - name: Standalone pytest suite
         run: pytest -q
-      - name: Verify real Linux bubblewrap sandbox preflight
+      - name: Verify real Linux bubblewrap sandbox execution and full generic audit
         run: |
           bwrap --version
-          mkdir -p /tmp/nedeneden_ci_fixture/ispat
-          echo 'leanprover/lean4:v4.36.0' > /tmp/nedeneden_ci_fixture/ispat/lean-toolchain
-          echo 'name = "ci"' > /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
-          echo '[leanOptions]' >> /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
-          echo 'autoImplicit = false' >> /tmp/nedeneden_ci_fixture/ispat/lakefile.toml
-          python -m nedeneden_v0_3_0.cli sandbox-preflight --kulliyat-root /tmp/nedeneden_ci_fixture --json
+          mkdir -p /tmp/nedeneden_ci_fixture/src
+          echo 'leanprover/lean4:v4.36.0' > /tmp/nedeneden_ci_fixture/lean-toolchain
+          echo 'name = "ci_generic"' > /tmp/nedeneden_ci_fixture/lakefile.toml
+          echo '[leanOptions]' >> /tmp/nedeneden_ci_fixture/lakefile.toml
+          echo 'autoImplicit = false' >> /tmp/nedeneden_ci_fixture/lakefile.toml
+          echo 'namespace Sample' > /tmp/nedeneden_ci_fixture/src/Main.lean
+          echo 'theorem add_zero_ok (n : Nat) : n + 0 = n := by omega' >> /tmp/nedeneden_ci_fixture/src/Main.lean
+          echo 'end Sample' >> /tmp/nedeneden_ci_fixture/src/Main.lean
+          echo '# Generic CI Fixture' > /tmp/nedeneden_ci_fixture/README.md
+          python -m nedeneden_v0_3_0.cli sandbox-preflight --project-root /tmp/nedeneden_ci_fixture --json
+          python -m nedeneden_v0_3_0.cli sandbox-exec --project-root /tmp/nedeneden_ci_fixture --json -- /usr/bin/true
+          python -m nedeneden_v0_3_0.cli sandbox-exec --project-root /tmp/nedeneden_ci_fixture --json -- python3 -c "import sys; print('BWRAP_PYTHON_OK', sys.version_info[:2])"
+          python -m nedeneden_v0_3_0.cli audit-all --project-root /tmp/nedeneden_ci_fixture --json

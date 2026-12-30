@@ -23,10 +23,21 @@ def verify_metrics_lock(
     kulliyat_root: Path,
     *,
     metrics_lock_path: Path | None = None,
+    allow_missing: bool = False,
 ) -> dict[str, Any]:
-    """Verify METRICS_LOCK against live `kapi_raporu.json`, `IDDIALAR.md`, and negative ledger."""
+    """Verify METRICS_LOCK against live report/claim hashes and negative-ledger invariance."""
     root = Path(kulliyat_root)
-    lock_p = metrics_lock_path or (root / "hafiza_ve_analiz" / "METRICS_LOCK_2026-12-08.json")
+    lock_p = metrics_lock_path
+    if lock_p is None:
+        for cand in (
+            root / "hafiza_ve_analiz" / "METRICS_LOCK_2026-12-08.json",
+            root / "metrics_lock.json",
+        ):
+            if cand.is_file():
+                lock_p = cand
+                break
+        if lock_p is None:
+            lock_p = root / "hafiza_ve_analiz" / "METRICS_LOCK_2026-12-08.json"
     kapi_p = root / "uretilen" / "kapi_raporu.json"
     idd_p = root / "uretilen" / "IDDIALAR.md"
     neg_dir = root / "kayit" / "negatif"
@@ -35,11 +46,11 @@ def verify_metrics_lock(
     violations: list[dict[str, str]] = []
     if not lock_p.is_file():
         return {
-            "schema": "nedeneden.metrics_lock.v0_3_0",
+            "schema": "nedeneden.metrics_lock.v0_3_1",
             "canonicalization": "RFC8785-CONSTRAINED-NO-FLOAT",
-            "status": "FAIL",
-            "violations_count": 1,
-            "violations": [{"code": "METRICS_LOCK_MISSING", "detail": str(lock_p)}],
+            "status": "NOT_APPLICABLE" if allow_missing else "FAIL",
+            "violations_count": 0 if allow_missing else 1,
+            "violations": [] if allow_missing else [{"code": "METRICS_LOCK_MISSING", "detail": str(lock_p)}],
         }
 
     lock = json.loads(lock_p.read_text(encoding="utf-8"))

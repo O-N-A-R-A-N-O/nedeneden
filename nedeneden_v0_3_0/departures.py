@@ -133,38 +133,48 @@ def audit_total_function_hazards(
     *,
     departures_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Audit `orderOf` total-function side-condition fidelity between `K-*.yaml` and `.lean` files."""
+    """Audit `orderOf` total-function side-condition fidelity across claim records and `.lean` files."""
     root = Path(kulliyat_root)
     claims_dir = root / "kayit" / "iddialar"
+    if not claims_dir.is_dir():
+        claims_dir = root / "claims"
+
+    effective_departures = departures_data
+    if effective_departures is None and (root / "departures.json").is_file():
+        effective_departures = load_departures_file(root / "departures.json")
+
     registered_claims: set[str] = set()
-    if departures_data is not None:
-        val_res = validate_departures_document(departures_data)
+    registered_theorems: set[str] = set()
+    if effective_departures is not None:
+        val_res = validate_departures_document(effective_departures)
         if val_res["status"] != "PASS":
             return {
-                "schema": "nedeneden.departures_audit.v0_3_0",
+                "schema": "nedeneden.departures_audit.v0_3_1",
                 "canonicalization": "RFC8785-CONSTRAINED-NO-FLOAT",
                 "status": "FAIL",
                 "errors": val_res["errors"],
                 "orderof_claims_checked": 0,
+                "lean_orderof_declarations_scanned": 0,
                 "unexplained_hazards": [],
             }
-        registered_claims = {str(e["claim_id"]) for e in departures_data.get("entries", [])}
+        registered_claims = {str(e["claim_id"]) for e in effective_departures.get("entries", [])}
+        registered_theorems = {str(e["lean_theorem"]) for e in effective_departures.get("entries", [])}
 
     orderof_claims_checked = 0
     unexplained_hazards: list[dict[str, str]] = []
     documented_guards: list[str] = []
 
     if claims_dir.is_dir():
-        for fp in sorted(claims_dir.glob("K-*.yaml")):
+        for fp in sorted(claims_dir.glob("*.yaml")):
             raw = fp.read_text(encoding="utf-8", errors="replace")
             rec = yaml.safe_load(raw) if yaml is not None else _parse_simple_yaml(raw)
-            if not isinstance(rec, dict) or str(rec.get("sinif", "")).strip() != "A":
+            if not isinstance(rec, dict) or str(rec.get("sinif", rec.get("class", ""))).strip() != "A":
                 continue
-            cid = str(rec.get("kimlik") or fp.stem)
-            ifade = str(rec.get("ifade") or "")
-            kanit = rec.get("kanit") or {}
-            dosya = str(kanit.get("dosya") or "")
-            thm = str(kanit.get("teorem") or "")
+            cid = str(rec.get("kimlik") or rec.get("id") or fp.stem)
+            ifade = str(rec.get("ifade") or rec.get("statement") or "")
+            kanit = rec.get("kanit") or rec.get("proof") or {}
+            dosya = str(kanit.get("dosya") or kanit.get("file") or "")
+            thm = str(kanit.get("teorem") or kanit.get("theorem") or "")
             lean_file = root / dosya if dosya else None
             uses_orderof = False
             if lean_file is not None and lean_file.is_file():
@@ -176,7 +186,7 @@ def audit_total_function_hazards(
             if not uses_orderof:
                 continue
             orderof_claims_checked += 1
-            if cid in registered_claims or ORDER_OF_GUARD_RE.search(ifade):
+            if cid in registered_claims or thm in registered_theorems or ORDER_OF_GUARD_RE.search(ifade):
                 documented_guards.append(cid)
             else:
                 unexplained_hazards.append(
@@ -187,11 +197,36 @@ def audit_total_function_hazards(
                     }
                 )
 
+    # Also scan `.lean` files directly so generic Lean 4 repositories without YAML claims are audited.
+    skip_dirs = {".git", ".lake", "build", "__pycache__", ".venv", "node_modules"}
+    lean_orderof_scanned = 0
+    if root.is_dir():
+        for lean_p in sorted(root.rglob("*.lean")):
+            if lean_p.name == "lakefile.lean" or any(part in skip_dirs for part in lean_p.parts):
+                continue
+            txt = lean_p.read_text(encoding="utf-8", errors="replace")
+            for m in re.finditer(r"theorem\s+([^\s(:{]+)[\s\S]{0,600}?:=", txt):
+                sig = m.group(0)
+                if "orderOf" not in sig:
+                    continue
+                lean_orderof_scanned += 1
+                if not claims_dir.is_dir():
+                    short_name = m.group(1).strip()
+                    if short_name not in registered_theorems and not ORDER_OF_GUARD_RE.search(sig):
+                        unexplained_hazards.append(
+                            {
+                                "claim_id": "DIRECT_LEAN_SCAN",
+                                "lean_theorem": f"{lean_p.stem}.{short_name}",
+                                "reason": "MISSING_ORDEROF_SIDE_CONDITION_IN_SIGNATURE_OR_DEPARTURES",
+                            }
+                        )
+
     return {
-        "schema": "nedeneden.departures_audit.v0_3_0",
+        "schema": "nedeneden.departures_audit.v0_3_1",
         "canonicalization": "RFC8785-CONSTRAINED-NO-FLOAT",
         "status": "PASS" if not unexplained_hazards else "FAIL",
         "orderof_claims_checked": orderof_claims_checked,
+        "lean_orderof_declarations_scanned": lean_orderof_scanned,
         "documented_guards_count": len(documented_guards),
         "unexplained_hazards_count": len(unexplained_hazards),
         "unexplained_hazards": unexplained_hazards,

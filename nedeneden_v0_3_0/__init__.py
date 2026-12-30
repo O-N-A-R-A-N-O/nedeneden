@@ -1,4 +1,4 @@
-"""NEDENEDEN v0.3.0 — Fail-Closed Formal Verification Assurance Toolkit (Track A2).
+"""NEDENEDEN v0.3.1 — Fail-Closed Formal Verification Assurance Toolkit (Track A2).
 
 Strictly read-only against upstream Lean 4 repositories (`kulliyat`). Enforces:
   1. Hypothesis non-vacuity and concrete witness coverage (`nonvacuity.py`).
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 
 def assert_no_floats(value: Any, path: str = "$") -> None:
