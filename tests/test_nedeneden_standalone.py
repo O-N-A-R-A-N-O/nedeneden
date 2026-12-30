@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+
 from nedeneden_v0_3_0 import __version__, assert_no_floats
 from nedeneden_v0_3_0.cli import main as cli_main
 from nedeneden_v0_3_0.cli import run_audit_all

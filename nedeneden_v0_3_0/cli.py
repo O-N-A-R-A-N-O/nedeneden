@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """NEDENEDEN v0.3.0 unified CLI emitting RFC8785-CONSTRAINED-NO-FLOAT GATE_RECEIPT JSON."""
 
 from __future__ import annotations
